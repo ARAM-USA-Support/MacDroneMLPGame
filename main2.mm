@@ -502,7 +502,6 @@ class GraphicsEngine{
 
             void projectionComputeShader(struct screen3D * screen){
 
-                auto p0 = std::chrono::steady_clock::now();
                 
                 struct scene3D * scene = screen->allScenes[screen->currentScene];
                 //std::cout << "Starting Compute Shader" <<std::endl;
@@ -576,10 +575,8 @@ class GraphicsEngine{
                 //std::cout << "Next ill use heap sort to sort the buffer" <<std::endl;
                 //Sort Array from closest average distance to farthest
                 //std::cout<<"about to sort"<<std::endl;
-                auto p1 = std::chrono::steady_clock::now();
                 struct scene3D * sceneT = this->mainScreen.allScenes[this->mainScreen.currentScene];
                 heapSortSimplifiedSurfaceArray(simplified3DEdges, num3DEdgesUsed, sceneT);
-                auto p2 = std::chrono::steady_clock::now();
                 //std::cout<<"finished sort"<<std::endl;
 
                 //std::cout << "Now I'm about to prepare gpu bufferes for the projection" <<std::endl;
@@ -626,17 +623,6 @@ class GraphicsEngine{
 
                 //std::cout << "Done projecting "<<num3DEdgesUsed<<" 3D surfaces" <<std::endl;   
                 
-                auto p3 = std::chrono::steady_clock::now();     
-
-                static int pCounter = 0;
-                if (++pCounter % 60 == 0) {
-                    auto us = [](auto a, auto b) {
-                        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
-                    };
-                    std::cout << "transform=" << us(p0, p1) << "us"
-                            << " | sort=" << us(p1, p2) << "us"
-                            << " | gpu+wait=" << us(p2, p3) << "us\n";
-                }
             }
 
             void renderScreen(){
@@ -991,8 +977,6 @@ void updateTertiaryText(std::string newText){
 
 double fpsMovingAvg = 0;
 
-auto lastTime = std::chrono::steady_clock::now();
-
 @interface AppDelegator : NSObject <NSApplicationDelegate>
 @property (assign) GraphicsEngine * engine;
 @end;
@@ -1145,43 +1129,25 @@ auto lastTime = std::chrono::steady_clock::now();
             if(!gameStarted){
                 startGame(scene,&self.engine->mainScreen);
                 gameStarted = true;
-                lastTime = std::chrono::steady_clock::now();
+                //lastTime = std::chrono::steady_clock::now();
             }
             //Call C+++ render logic
             
             if(self.engine){
 
 
-                auto t0 = std::chrono::steady_clock::now();
                 startTimeStep();
-                auto t1 = std::chrono::steady_clock::now();
 
                 deleteAllVisibleEdges();
                 self.engine->renderScreen();
-                auto t2 = std::chrono::steady_clock::now();
 
                 if(!self.engine->isCPURenderType) self.engine->copyVisibleEdgesToBuffer();
                 middleTimeStep();
-                auto t3 = std::chrono::steady_clock::now();
 
                 self.engine->renderFrame();
-                auto t4 = std::chrono::steady_clock::now();
 
                 endTimeStep();
-                auto t5 = std::chrono::steady_clock::now();
 
-                static int frameCounter = 0;
-                if (++frameCounter % 60 == 0) {
-                    auto us = [](auto a, auto b) {
-                        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
-                    };
-                    std::cout << "edges=" << self.engine->lastNumberOfEdges
-                            << " | start=" << us(t0, t1) << "us"
-                            << " | renderScreen=" << us(t1, t2) << "us"
-                            << " | copy+mid=" << us(t2, t3) << "us"
-                            << " | renderFrame=" << us(t3, t4) << "us"
-                            << " | end=" << us(t4, t5) << "us\n";
-                }
 
                 self.engine->cameraX = scene->cameraX;
                 self.engine->cameraY = scene->cameraY;
@@ -1202,13 +1168,13 @@ auto lastTime = std::chrono::steady_clock::now();
                 //std::cout << "Doing End TimeStep" <<std::endl;
                 endTimeStep();
 
-                auto end = std::chrono::steady_clock::now();
+                //auto end = std::chrono::steady_clock::now();
                 // Calculate duration in milliseconds
-                auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - lastTime);
-                lastTime = end;
+                //auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - lastTime);
+                //lastTime = end;
 
                 if(screenState == 0){
-                    double fps = 1000.0/duration.count();
+                    double fps = 0;//1000.0/duration.count();
                     fpsMovingAvg = fpsMovingAvg*0.99+fps*0.01;
                     std::ostringstream oss;
                     oss <<std::setprecision(3)<< "FPS: " << fps << ", Average: " << fpsMovingAvg << ", Network Error: " << lastError;
