@@ -2,8 +2,8 @@ CXX       := clang++
 TARGET    := a.out
 BUILD_DIR := build
 
-CXXFLAGS  := -O3 -arch x86_64 -MMD -MP
-LDFLAGS   := -arch x86_64
+CXXFLAGS  := -arch x86_64 -MMD -MP
+LDFLAGS   := -arch x86_64 -O3
 LIBS      := -framework Cocoa -framework Metal -framework QuartzCore
 
 SRCS := \

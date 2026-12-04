@@ -2014,7 +2014,7 @@ void stepTanks(){
             activeNum++;
         }
     }
-    printf("active num %i\n",activeNum);
+    //printf("active num %i\n",activeNum);
     if((activeNum==0)||(intTimeStep%30==0)){
         if((activeNum==0)||((activeNum < targetTankNum)&&(RANDOM < newTankChance))||((activeNum < MAX_TANKS-1)&&(RANDOM < extraNewTankChance))){
             int tIndex = newTank(cellSize*_meshXLength*RANDOMSYM*0.5,-500);

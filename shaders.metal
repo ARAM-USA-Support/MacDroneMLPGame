@@ -27,7 +27,7 @@ struct edge3D{
 // Vertex Shader
 // 1. Receive array of GPU Addresses (64-bit integers)
 vertex RasterizerData vertex_main(uint vertexID [[vertex_id]], 
-    constant ulong *ptrList [[buffer(0)]],
+    device const visibleEdge *edges [[buffer(0)]],
     constant float2 *viewportSize [[buffer(1)]],
     // NEW: Writable Debug Buffer at Index 2
     device float4 *debugOutput [[buffer(2)]])  
@@ -37,11 +37,11 @@ vertex RasterizerData vertex_main(uint vertexID [[vertex_id]],
     uint objectIndex = vertexID/3;
     uint vertexIndex = vertexID%3;
 
-    ulong objectAddress = ptrList[objectIndex];
+    //ulong objectAddress = ptrList[objectIndex];
 
     // 4. CAST TO POINTER ("Unflattening")
     // We explicitly tell Metal: "Trust me, this number is a pointer to Vertex data"
-    device visibleEdge* shapeData = (device visibleEdge*)objectAddress;
+    device const visibleEdge* shapeData = &(edges[objectIndex]);//(device visibleEdge*)objectAddress;
 
     // 5. Access the data normally
     float2 pixelPos;
@@ -136,6 +136,7 @@ kernel void project_edges(uint id [[thread_position_in_grid]],
     out.p1 = short2(finalPoints[0]);
     out.p2 = short2(finalPoints[1]);
     out.p3 = short2(finalPoints[2]);
+    out.extraField = 0;
     out.colorCode = in.colorCode;
     
     

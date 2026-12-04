@@ -227,10 +227,10 @@ class GraphicsEngine{
         //using void to hide Obj-c types from C++ header
         // actually these ate id<MTLDevice> , id<MTLCommandQueue> , and CAMetalLayer *
 
-        void * m_commandQueue;
-        void * m_layer;
-        void * m_renderPipelineState;
-        void * m_computePipelineState;
+        void * m_commandQueue = 0;
+        void * m_layer = 0;
+        void * m_renderPipelineState = 0;
+        void * m_computePipelineState = 0;
 
         //CPU back buffer
         int m_height = SCREEN_HEIGHT;
@@ -343,6 +343,7 @@ class GraphicsEngine{
 
 
             void copyVisibleEdgesToBuffer(){
+                if (renderingAlgorythm == COMPUTE_PROJECTION_GPU) return;
 
                 //std::cout << "copying visible edges to buffer" <<std::endl;
                 
@@ -496,7 +497,13 @@ class GraphicsEngine{
                 
             }
 
+
+
+
             void projectionComputeShader(struct screen3D * screen){
+
+                auto p0 = std::chrono::steady_clock::now();
+                
                 struct scene3D * scene = screen->allScenes[screen->currentScene];
                 //std::cout << "Starting Compute Shader" <<std::endl;
 
@@ -524,7 +531,7 @@ class GraphicsEngine{
                         struct point3D * pC = &surface->pointC;
                         
                         if((pA->virtualZ<MIN_DISTANCE)||(pB->virtualZ<MIN_DISTANCE)||(pC->virtualZ<MIN_DISTANCE)){
-                            struct simplifiedTriangularSurface3D * tempSurf = &(simplified3DEdges[num3DEdgesUsed]);
+                            /*struct simplifiedTriangularSurface3D * tempSurf = &(simplified3DEdges[num3DEdgesUsed]);
                             tempSurf->x1 = 0;
                             tempSurf->y1 = 0;
                             tempSurf->z1 = 0;
@@ -534,8 +541,8 @@ class GraphicsEngine{
                             tempSurf->x3 = 0;
                             tempSurf->y3 = 0;
                             tempSurf->z3 = 0;
-                            tempSurf->colorCode = surface->colorCode;
-                            num3DEdgesUsed ++;
+                            tempSurf->colorCode = surface->colorCode;*/
+                            //num3DEdgesUsed ++;
                             continue;
                         }
                         /*
@@ -569,86 +576,67 @@ class GraphicsEngine{
                 //std::cout << "Next ill use heap sort to sort the buffer" <<std::endl;
                 //Sort Array from closest average distance to farthest
                 //std::cout<<"about to sort"<<std::endl;
+                auto p1 = std::chrono::steady_clock::now();
                 struct scene3D * sceneT = this->mainScreen.allScenes[this->mainScreen.currentScene];
-                heapSortSimplifiedSurfaceArray(simplified3DEdges,num3DEdgesUsed,sceneT);
+                heapSortSimplifiedSurfaceArray(simplified3DEdges, num3DEdgesUsed, sceneT);
+                auto p2 = std::chrono::steady_clock::now();
                 //std::cout<<"finished sort"<<std::endl;
 
                 //std::cout << "Now I'm about to prepare gpu bufferes for the projection" <<std::endl;
                 //Copy simplified3DEdges array to buffer
+                if (num3DEdgesUsed <= 0) {
+                    lastNumberOfEdges = 0;
+                    return;
+                }
+
                 id<MTLBuffer> m_simplified3DEdges = [device newBufferWithBytes:simplified3DEdges
                     length:num3DEdgesUsed * sizeof(struct simplifiedTriangularSurface3D)
                     options:MTLResourceStorageModeShared];
 
-                //Create output buffer
-                id<MTLBuffer> m_visibleEdges  = [device newBufferWithLength:num3DEdgesUsed*sizeof(struct visibleEdge) 
-                                             options:MTLResourceStorageModeShared];
+                id<MTLBuffer> m_visibleEdges = [device newBufferWithLength:num3DEdgesUsed * sizeof(struct visibleEdge)
+                                            options:MTLResourceStorageModeShared];
 
-
-                //Get Projection On GPU
-                id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>) m_commandQueue;
+                id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)m_commandQueue;
                 id<MTLCommandBuffer> commandBuffer = [queue commandBuffer];
                 id<MTLComputeCommandEncoder> computeEncoder = [commandBuffer computeCommandEncoder];
                 [computeEncoder setComputePipelineState:(__bridge id<MTLComputePipelineState>)m_computePipelineState];
-                    // Input (3D Edges)
-                [computeEncoder setBuffer:(__bridge id<MTLBuffer>)m_simplified3DEdges offset:0 atIndex:0]; 
-                    // Output (2D Edges)
+                [computeEncoder setBuffer:m_simplified3DEdges offset:0 atIndex:0];
                 [computeEncoder setBuffer:m_visibleEdges offset:0 atIndex:1];
-                    // Matrix
                 [computeEncoder setBytes:&perspectiveMatrix length:sizeof(gpuMatrix4x4) atIndex:2];
-                    //Viewport size
-                float viewportSize[2] = { (float)mainScreen.screenWidth, (float)mainScreen.screenHeight};
+
+                float viewportSize[2] = { (float)mainScreen.screenWidth, (float)mainScreen.screenHeight };
                 windowX = mainScreen.screenWidth;
                 windowY = mainScreen.screenHeight;
 
-                [computeEncoder setBytes:viewportSize length:2*sizeof(float) atIndex:3];
-                    // Dispatch threads (1 thread per Edge)
-                MTLSize gridSize = MTLSizeMake(num3DEdgesUsed, 1, 1); // Number of threads:
-                //1 per edge
-                MTLSize threadGroupSize = MTLSizeMake(32, 1, 1); // Standard block size:
-                //apple silocn has msd units of 32
-                //meaning 32 threads spin up at a time
+                [computeEncoder setBytes:viewportSize length:2 * sizeof(float) atIndex:3];
+                MTLSize gridSize = MTLSizeMake(num3DEdgesUsed, 1, 1);
+                MTLSize threadGroupSize = MTLSizeMake(32, 1, 1);
                 [computeEncoder dispatchThreads:gridSize threadsPerThreadgroup:threadGroupSize];
                 [computeEncoder endEncoding];
-                [commandBuffer commit]; 
+                [commandBuffer commit];
 
+                // Hand ownership of m_visibleEdges directly to m_edgeHeap (do NOT [m_visibleEdges release])
+                if (m_edgeHeap) CFRelease(m_edgeHeap);
+                m_edgeHeap = (__bridge_retained void*)m_visibleEdges;
 
-                /*std::cout << "3D Surfaces: "<<std::endl;
-                for(int i = 0; i <10; i++){
-                    struct simplifiedTriangularSurface3D * ve = &simplified3DEdges[i];
-                    std::cout << "Surface : "<<i<<std::endl;
-                    std::cout << " Point A: "<<ve->x1<<" , "<<ve->y1<<" , "<<ve->z1<<std::endl;
-                    std::cout << " Point B: "<<ve->x2<<" , "<<ve->y2<<" , "<<ve->z2<<std::endl;
-                    std::cout << " Point C: "<<ve->x3<<" , "<<ve->y3<<" , "<<ve->z3<<std::endl;
-                }*/
-
-                //clear out current visible edges list
-                //std::cout << "I'm deleting the visible edges list and waiting for the gpu to be done" <<std::endl;
-                deleteAllVisibleEdges();
-                [commandBuffer waitUntilCompleted];
-
-
-                //std::cout << "About to copy the gpu buffer back" <<std::endl;
-                //copy projection back as list of visibleEdge's
-                struct visibleEdge * rawData = (struct visibleEdge*)m_visibleEdges.contents;
-                for(int i = 0; i < num3DEdgesUsed;i++){
-                    visibleEdgesBitmap[i] = (uint8_t)1;
-                    visibleEdges[i] = new struct visibleEdge;
-                    memcpy(visibleEdges[i],&rawData[i],sizeof(struct visibleEdge));
-                }
-
-                /*std::cout << "Finished Surfaces: "<<std::endl;
-                for(int i = 0; i <10; i++){
-                    std::cout << "Surface : "<<i<<std::endl;
-                    std::cout << " Point A: "<<visibleEdges[i]->x1<<" , "<<visibleEdges[i]->y1<<std::endl;
-                    std::cout << " Point B: "<<visibleEdges[i]->x2<<" , "<<visibleEdges[i]->y2<<std::endl;
-                    std::cout << " Point C: "<<visibleEdges[i]->x3<<" , "<<visibleEdges[i]->y3<<std::endl;
-                }
-                std::cout << "Size of Simplified Triangular Surface: "<<sizeof(struct simplifiedTriangularSurface3D)<<std::endl;
-                */
+                // commandBuffer retained m_simplified3DEdges internally, so we can release our reference now
+                [m_simplified3DEdges release];
 
                 lastNumberOfEdges = num3DEdgesUsed;
 
-                //std::cout << "Done projecting "<<num3DEdgesUsed<<" 3D surfaces" <<std::endl;        
+                //std::cout << "Done projecting "<<num3DEdgesUsed<<" 3D surfaces" <<std::endl;   
+                
+                auto p3 = std::chrono::steady_clock::now();     
+
+                static int pCounter = 0;
+                if (++pCounter % 60 == 0) {
+                    auto us = [](auto a, auto b) {
+                        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+                    };
+                    std::cout << "transform=" << us(p0, p1) << "us"
+                            << " | sort=" << us(p1, p2) << "us"
+                            << " | gpu+wait=" << us(p2, p3) << "us\n";
+                }
             }
 
             void renderScreen(){
@@ -727,9 +715,12 @@ class GraphicsEngine{
 
                     //initialize pipeline
                     MTLRenderPipelineDescriptor* pipelineDesc = [[MTLRenderPipelineDescriptor alloc] init];
-                    pipelineDesc.vertexFunction = [library newFunctionWithName:@"vertex_main"];
-                    pipelineDesc.fragmentFunction = [library newFunctionWithName:@"fragment_main"];
+                    id<MTLFunction> vertFunc = [library newFunctionWithName:@"vertex_main"];
+                    id<MTLFunction> fragFunc = [library newFunctionWithName:@"fragment_main"];
+                    pipelineDesc.vertexFunction = vertFunc;
+                    pipelineDesc.fragmentFunction = fragFunc;
                     pipelineDesc.colorAttachments[0].pixelFormat = metalLayer.pixelFormat;
+                    
 
                     id<MTLRenderPipelineState> renderPipeLineState = [device newRenderPipelineStateWithDescriptor:pipelineDesc error:&error];
                     if (!renderPipeLineState) std::cout << "Pipeline Error: " << [error.localizedDescription UTF8String] << std::endl;
@@ -742,7 +733,11 @@ class GraphicsEngine{
 
                     m_computePipelineState = (__bridge_retained void*)computePipelineState;
 
-                    
+                    [vertFunc release];
+                    [fragFunc release];
+                    [pipelineDesc release];
+                    [kernelFunc release];
+                    [library release];
                 }
                 
                 if(isCPURenderType){
@@ -858,15 +853,28 @@ class GraphicsEngine{
                         // 1. USE RESOURCES (Modern Metal Requirement)
                         // You must tell the GPU which buffers you are accessing via pointers
                         
-                        [encoder useResource:heap usage:MTLResourceUsageRead];
+                        //[encoder useResource:heap usage:MTLResourceUsageRead];
 
-                        [encoder setVertexBytes:bufferPointers 
+                        /*[encoder setVertexBytes:bufferPointers 
                             length:(lastNumberOfEdges * sizeof(uint64_t)) 
-                            atIndex:0];
+                            atIndex:0];*/
+                        /*NSUInteger ptrBytes = lastNumberOfEdges * sizeof(uint64_t);
+                        if (ptrBytes > 0) {
+                            id<MTLBuffer> ptrBuffer = [device newBufferWithBytes:bufferPointers
+                                                                        length:ptrBytes
+                                                                        options:MTLResourceStorageModeShared];
+                            [encoder setVertexBuffer:ptrBuffer offset:0 atIndex:0];
+                        }*/
+                        if (vertexCnt > 0 && heap) {
+                            [encoder setVertexBuffer:heap offset:0 atIndex:0];
+                            [encoder setVertexBytes:viewportSize length:sizeof(viewportSize) atIndex:1];
+                            [encoder setVertexBuffer:debugBuffer offset:0 atIndex:2];
+                            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertexCnt];
+                        }
                         
 
                         // Buffer 1: Screen Size
-                        [encoder setVertexBytes:viewportSize length:sizeof(viewportSize) atIndex:1];
+                        /*[encoder setVertexBytes:viewportSize length:sizeof(viewportSize) atIndex:1];
                         
                         // Buffer 2: Debug Output
                         [encoder setVertexBuffer:debugBuffer offset:0 atIndex:2];
@@ -874,7 +882,7 @@ class GraphicsEngine{
                         // Draw
                         if (vertexCnt > 0) {
                             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertexCnt];
-                        }
+                        }*/
 
                         // CRITICAL: Must be called before 'encoder' goes out of scope
                         [encoder endEncoding];
@@ -914,6 +922,8 @@ class GraphicsEngine{
                                     << "]" << std::endl;
                         }
                     }
+                    [debugBuffer release];
+                    
 
                 }
 
@@ -927,7 +937,7 @@ class GraphicsEngine{
                 CFRelease(m_layer);
                 CFRelease(m_computePipelineState);
                 delete [] bufferPointers;
-
+                [device release];
                 if(!isCPURenderType){
                     if(m_renderPipelineState) CFRelease(m_renderPipelineState);
                 }
@@ -1128,106 +1138,120 @@ auto lastTime = std::chrono::steady_clock::now();
     }
     
     - (void) loop {
-
-        struct scene3D * scene =  self.engine->mainScreen.allScenes[ self.engine->mainScreen.currentScene];
-        if(!gameStarted){
-            startGame(scene,&self.engine->mainScreen);
-            gameStarted = true;
-            lastTime = std::chrono::steady_clock::now();
-        }
-        //Call C+++ render logic
         
-        if(self.engine){
+        @autoreleasepool{
 
-
-            //std::cout << "Doing Start TimeStep" <<std::endl;
-            startTimeStep();
-            //std::cout << "Did Start TimeStep" <<std::endl;
-
-            deleteAllVisibleEdges();
-            //std::cout << "Deleted all visible edges" <<std::endl;
-
-            self.engine->renderScreen();
-            //std::cout << "Rendered Screen" <<std::endl;
-
-            if(!self.engine->isCPURenderType)self.engine->copyVisibleEdgesToBuffer();
-            //std::cout << "Copied visible edges to buffer" <<std::endl;
-
-
-            //std::cout << "Doing Middle TimeStep" <<std::endl;
-            middleTimeStep();
-
-            self.engine->renderFrame();
-            //self.engine->cameraTheta += 0.5;
-
-            self.engine->cameraX = scene->cameraX;
-            self.engine->cameraY = scene->cameraY;
-            self.engine->cameraZ = scene->cameraZ;
-            self.engine->cameraPhi = scene->cameraPhi;
-            self.engine->cameraPsi = scene->cameraPsi;
-            self.engine->cameraTheta = scene->cameraTheta;
-
-            //runPhysicsTimeStep(scene->sceneObjects,scene->numOfObjects,0.1);
+            struct scene3D * scene =  self.engine->mainScreen.allScenes[ self.engine->mainScreen.currentScene];
+            if(!gameStarted){
+                startGame(scene,&self.engine->mainScreen);
+                gameStarted = true;
+                lastTime = std::chrono::steady_clock::now();
+            }
+            //Call C+++ render logic
             
-            /*self.engine->cameraPhi += 0.5;
-
-            self.engine->cameraZ += 0.03;
-            if(self.engine->cameraTheta > 360) self.engine->cameraTheta = 0;
-            if(self.engine->cameraPhi > 360) self.engine->cameraPhi = 0;*/
+            if(self.engine){
 
 
-            //std::cout << "Doing End TimeStep" <<std::endl;
-            endTimeStep();
+                auto t0 = std::chrono::steady_clock::now();
+                startTimeStep();
+                auto t1 = std::chrono::steady_clock::now();
 
-            auto end = std::chrono::steady_clock::now();
-            // Calculate duration in milliseconds
-            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - lastTime);
-            lastTime = end;
+                deleteAllVisibleEdges();
+                self.engine->renderScreen();
+                auto t2 = std::chrono::steady_clock::now();
 
-            if(screenState == 0){
-                double fps = 1000.0/duration.count();
-                fpsMovingAvg = fpsMovingAvg*0.99+fps*0.01;
-                std::ostringstream oss;
-                oss <<std::setprecision(3)<< "FPS: " << fps << ", Average: " << fpsMovingAvg << ", Network Error: " << lastError;
-                std::string newString = oss.str();
-                updateText(newString);
+                if(!self.engine->isCPURenderType) self.engine->copyVisibleEdgesToBuffer();
+                middleTimeStep();
+                auto t3 = std::chrono::steady_clock::now();
 
-                std::ostringstream oss2;
-                oss2 <<std::setprecision(3)<< "Points: " << points << ", Tanks Destroyed: " << tanksKilled << ", Lives Remaining: " << lives;
-                std::string newString2 = oss2.str();
-                updateScoreText(newString2);
+                self.engine->renderFrame();
+                auto t4 = std::chrono::steady_clock::now();
 
-                if(screenMessageTimer <= 0){
-                    updateMainText("");
-                    updateSecondaryText("");
+                endTimeStep();
+                auto t5 = std::chrono::steady_clock::now();
+
+                static int frameCounter = 0;
+                if (++frameCounter % 60 == 0) {
+                    auto us = [](auto a, auto b) {
+                        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+                    };
+                    std::cout << "edges=" << self.engine->lastNumberOfEdges
+                            << " | start=" << us(t0, t1) << "us"
+                            << " | renderScreen=" << us(t1, t2) << "us"
+                            << " | copy+mid=" << us(t2, t3) << "us"
+                            << " | renderFrame=" << us(t3, t4) << "us"
+                            << " | end=" << us(t4, t5) << "us\n";
+                }
+
+                self.engine->cameraX = scene->cameraX;
+                self.engine->cameraY = scene->cameraY;
+                self.engine->cameraZ = scene->cameraZ;
+                self.engine->cameraPhi = scene->cameraPhi;
+                self.engine->cameraPsi = scene->cameraPsi;
+                self.engine->cameraTheta = scene->cameraTheta;
+
+                //runPhysicsTimeStep(scene->sceneObjects,scene->numOfObjects,0.1);
+                
+                /*self.engine->cameraPhi += 0.5;
+
+                self.engine->cameraZ += 0.03;
+                if(self.engine->cameraTheta > 360) self.engine->cameraTheta = 0;
+                if(self.engine->cameraPhi > 360) self.engine->cameraPhi = 0;*/
+
+
+                //std::cout << "Doing End TimeStep" <<std::endl;
+                endTimeStep();
+
+                auto end = std::chrono::steady_clock::now();
+                // Calculate duration in milliseconds
+                auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - lastTime);
+                lastTime = end;
+
+                if(screenState == 0){
+                    double fps = 1000.0/duration.count();
+                    fpsMovingAvg = fpsMovingAvg*0.99+fps*0.01;
+                    std::ostringstream oss;
+                    oss <<std::setprecision(3)<< "FPS: " << fps << ", Average: " << fpsMovingAvg << ", Network Error: " << lastError;
+                    std::string newString = oss.str();
+                    updateText(newString);
+
+                    std::ostringstream oss2;
+                    oss2 <<std::setprecision(3)<< "Points: " << points << ", Tanks Destroyed: " << tanksKilled << ", Lives Remaining: " << lives;
+                    std::string newString2 = oss2.str();
+                    updateScoreText(newString2);
+
+                    if(screenMessageTimer <= 0){
+                        updateMainText("");
+                        updateSecondaryText("");
+                    }else{
+                        updateMainText(screenMessage);
+                        updateSecondaryText(screenSubtitleMessage);
+                        screenMessageTimer --;
+                    }
+                    updateTertiaryText("");
                 }else{
-                    updateMainText(screenMessage);
-                    updateSecondaryText(screenSubtitleMessage);
-                    screenMessageTimer --;
-                }
-                updateTertiaryText("");
-            }else{
-                updateText("");
-                updateScoreText("");
-                if(screenState==1){
-                    updateMainText("VOXEL BATTLEFRONT:\n");
-                    updateSecondaryText("Hunter-Killer Strike\n");
-                    updateTertiaryText("press space to start\n");
-                }else if(screenState==2){
-                    std::ostringstream oss;
-                    oss <<std::setprecision(3)<< "Points: " << points << "    Tanks Destroyed: " << tanksKilled;
-                    std::string newString = oss.str();
-                    updateMainText(newString);
-                    updateSecondaryText("GAME OVER\n");
-                    updateTertiaryText("press space to restart\n");
-                }
-                else if(screenState==3){
-                    std::ostringstream oss;
-                    oss <<std::setprecision(3)<< "Points: " << points << "    Lives Remaining: " << lives;
-                    std::string newString = oss.str();
-                    updateMainText(newString);
-                    updateSecondaryText("GAME PAUSED\n");
-                    updateTertiaryText("press space to continue\n");
+                    updateText("");
+                    updateScoreText("");
+                    if(screenState==1){
+                        updateMainText("VOXEL BATTLEFRONT:\n");
+                        updateSecondaryText("Hunter-Killer Strike\n");
+                        updateTertiaryText("press space to start\n");
+                    }else if(screenState==2){
+                        std::ostringstream oss;
+                        oss <<std::setprecision(3)<< "Points: " << points << "    Tanks Destroyed: " << tanksKilled;
+                        std::string newString = oss.str();
+                        updateMainText(newString);
+                        updateSecondaryText("GAME OVER\n");
+                        updateTertiaryText("press space to restart\n");
+                    }
+                    else if(screenState==3){
+                        std::ostringstream oss;
+                        oss <<std::setprecision(3)<< "Points: " << points << "    Lives Remaining: " << lives;
+                        std::string newString = oss.str();
+                        updateMainText(newString);
+                        updateSecondaryText("GAME PAUSED\n");
+                        updateTertiaryText("press space to continue\n");
+                    }
                 }
             }
         }

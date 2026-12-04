@@ -380,7 +380,7 @@ void trainFor(int numTrained, int start){
 
     }
     avgError /= numTrained;
-    printf("[Trained ( %i params) X (%i examples) X (3 outputs)] : Error: %f\n",totalTrainingNum,numTrained,avgError);
+    //printf("[Trained ( %i params) X (%i examples) X (3 outputs)] : Error: %f\n",totalTrainingNum,numTrained,avgError);
     lastError = avgError;
 }
 
