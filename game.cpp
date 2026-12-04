@@ -9,6 +9,10 @@
 #include "trackSymbolic_doubleVector.h"
 #include <pthread.h>
 #include <stdio.h>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <iomanip>
 
 pthread_t networkThread;
 
@@ -19,6 +23,19 @@ pthread_t networkThread;
 
 
 #define RANDOM (((double)rand())/RAND_MAX)
+
+
+int screenState = 1;
+int screenMessageTimer = 0;
+std::string screenMessage = "Screen Message";
+std::string screenSubtitleMessage = "Screen Message";
+int defaultMessageTime = 120;
+
+void newMessage(std::string newMessage, std::string newSubtitle, int time = defaultMessageTime){
+    screenMessageTimer = defaultMessageTime;
+    screenMessage = std::string(newMessage);
+    screenSubtitleMessage = std::string(newSubtitle);
+}
 
 
 
@@ -140,11 +157,22 @@ double propSeperation = 2*sizeScalar;
 
 int groundY = 100;
 
+#define DRONE_DEATH_TIMER (defaultMessageTime)
+#define DRONE_CIRCLING_CONST (0.1)
+
+int droneWait = 0;
+int droneIsDead = 0;
 double droneX = -100;
 double droneY = 0;
 double droneFacingAngle = 10;
 double droneXVelocity = 0;
 double droneYVelocity = 0;
+double droneHeightVelocity = 0;
+double droneHoverHeight = 100;
+double curDroneHoverHeight = droneHoverHeight;
+double heightDependentVelocityEffector = 0.01;
+double droneHeightAccel = 4;
+double droneHeightAccelDirScalar = 0;
 
 double droneTargetX = 100;
 double droneTargetY = -10;
@@ -193,6 +221,26 @@ void addPosition(double xIn, double yIn){
     if(posCurReplaceIndex >= maxStoredPositions) posCurReplaceIndex = 0;
 }
 
+int gamePaused = 1;
+int gameOver = 1;
+int gameHasStarted = 0;
+
+void togglePauseGame(){
+    if(gameOver){
+        gamePaused = 1;
+        return;
+    }
+    if(!gamePaused) gamePaused = 1;
+    else gamePaused = 0;
+}
+
+void endGame(){
+    gameOver = 1;
+    togglePauseGame();
+    screenState = 2;
+    intTimeStep = 0;
+}
+
 
 
 void adjustAccelRate(int button){
@@ -216,20 +264,31 @@ void adjustAccelRate(int button){
         vectorX *= accelDelta;
         vecAngle = PI;
     }
+    else if(button == 4){
+        droneHeightAccelDirScalar   += 0.5;
+        if(droneHeightAccelDirScalar>1)droneHeightAccelDirScalar = 1;
+        return;
+    } if(button == 5){
+        droneHeightAccelDirScalar   -= 0.5;
+        if(droneHeightAccelDirScalar<-1)droneHeightAccelDirScalar = -1;
+        return;
+    }
     double curX = droneTargetX - droneX;
     double curY = droneTargetY - droneY;
-    if((curX<0.01)&&(curY>-0.01)) curX = 0.01;
+    if((curX<0.01)&&(curX>-0.01)) curX = 0.01;
     double alignment = curX*vectorX+curY*vectorY;
     int mult = 1;
     if(alignment < 0) mult = -1;
     alignment *= alignment;
-    alignment /= (curX*curX+curY*curY)*(vectorX*vectorX+vectorY*vectorY);
+    alignment /= (curX*curX+curY*curY)*(accelDelta*accelDelta);
     alignment = mult*sqrt(alignment);
     accelRate += alignment*droneTargetPosDelta;
     double perpendicular = sqrt(1-alignment*alignment);
+    while(droneTargetAngle > 2*PI) droneTargetAngle -= 2*PI;
     double dif = vecAngle - droneTargetAngle;
-    while(dif > PI) dif -= 2*PI;
-    if(vecAngle < 0) perpendicular *= -1;
+    if(dif <= -PI) dif = - dif;
+    if(dif >= PI) dif = 2*PI - dif;
+    if(dif < 0) perpendicular *= -1;
     droneTargetAngle += perpendicular*droneTargetAngleDelta;
     
     if(accelRate <= 0){
@@ -238,12 +297,40 @@ void adjustAccelRate(int button){
     }
     if(accelRate > maxAccel)accelRate = maxAccel;
 }
-int pressedButtons [4];
+int pressedButtons [6];
 void changeButtonStates(int stateIndex, int stateAdj){
-    for(int i = 0; i < 4; i++){
+    for(int i = 0; i < 6; i++){
         pressedButtons[stateIndex] = 0;
     }
     pressedButtons[stateIndex] = stateAdj;
+}
+
+void restartGame();
+
+void spaceBarPressed(){
+    if(!gameHasStarted){
+        gameHasStarted = 1;
+        gameOver = 0;
+        gamePaused = 0;
+        screenState = 0;
+        return;
+    }
+    if(gameOver){
+        gameHasStarted = 1;
+        gameOver = 0;
+        gamePaused = 0;
+        screenState = 0;
+        restartGame();
+        return;
+    }
+    if((gameHasStarted)&&(!gameOver)){
+        togglePauseGame();
+        if(gamePaused){
+            screenState = 3;
+        }else{
+            screenState = 0;
+        }
+    }
 }
 
 
@@ -256,6 +343,12 @@ void stepButtons(){
         adjustAccelRate(3);
     }else if(pressedButtons[3]){
         adjustAccelRate(2);
+    }
+    else if(pressedButtons[4]){
+        adjustAccelRate(4);
+    }
+    else if(pressedButtons[5]){
+        adjustAccelRate(5);
     }
 }
 
@@ -307,6 +400,14 @@ typedef struct tank{
 
 }tank;
 
+typedef struct positionReturn{
+    double x;
+    double y;
+} positionReturn;
+
+
+positionReturn getValidMoveToLocation();
+
 
 #define DEFAULT_FIRE_TIMING 500
 //Functions for drones which rely on tank struct
@@ -354,8 +455,6 @@ void calcVelocityMag(double timeStepSize){
     calcForceMag();
 }
 
-double droneHoverHeight = 100;
-double curDroneHoverHeight = droneHoverHeight;
 
 #define STEP_BETWEEN_LOG (10)
 void logDroneLocation();
@@ -385,8 +484,8 @@ void updateDroneLocation(){
     }
 }
 
-#define INVISIBLE_WALL_RADIUS  (_meshXLength*cellSize)
-#define INVISIBLE_WALL_LOSS (0.65)
+#define INVISIBLE_WALL_RADIUS  (1.5*_meshXLength*cellSize)
+#define INVISIBLE_WALL_LOSS (0.85)
 
 
 #define MAX_LAUNCHERS (5)
@@ -435,11 +534,12 @@ int newMissleLauncher(double x, double y);
 
 
 void updateDroneStep(double timeStepSize){
-    if(droneX*droneX+droneY*droneY>INVISIBLE_WALL_RADIUS*INVISIBLE_WALL_RADIUS){
+    double rad = INVISIBLE_WALL_RADIUS;
+    if(droneX*droneX+droneY*droneY>rad*rad){
         double dis = sqrt(droneX*droneX+droneY*droneY);
         double a = -2*droneX/dis;
         double b = -2*droneY/dis;
-        double del = dis - INVISIBLE_WALL_RADIUS;
+        double del = dis - rad;
         droneX += a*del;
         droneY += b*del;
 
@@ -458,57 +558,140 @@ void updateDroneStep(double timeStepSize){
     droneY += droneYVelocity*timeStepSize;
     updateDroneLocation();
 
-    if((droneHasHitTarget())||droneWasHit){
-        droneDownVel += droneDownAccel*timeStepSize;
+    if(droneIsDead){
         droneXVelocity *= 0.75;
         droneYVelocity *= 0.75;
-        
+        double a = droneXVelocity;
+        double b = droneXVelocity;
+        double s = sin(DRONE_CIRCLING_CONST);
+        double c = cos(DRONE_CIRCLING_CONST);
+        droneXVelocity = a*c+s*b;
+        droneYVelocity = b*c-a*s;
+    }else{
+        /*
+            double heightDependentVelocityEffector = 0.5;
+            double droneHeightAccel = 4;
+            double droneHeightAccelDirScalar = 0;*/
+        double disAboveNorm = curDroneHoverHeight - droneHoverHeight;
+        if(disAboveNorm >= 0){
+            droneHeightVelocity += droneHeightAccelDirScalar*droneHeightAccel*timeStepSize;
+            if(droneHeightVelocity > 0){
+                droneHeightVelocity *= (1-(heightDependentVelocityEffector*disAboveNorm));
+                if(droneHeightVelocity<0.5){
+                    droneHeightAccelDirScalar = 0;
+                }
+            }
+            curDroneHoverHeight += droneHeightVelocity;
+        }else{
+            curDroneHoverHeight = droneHoverHeight;
+            droneHeightVelocity = 0;
+            droneHeightAccelDirScalar = 0;
+        }
+    }
+
+    
+    if(((droneHasHitTarget())||droneWasHit)&&(!droneIsDead)){
+        droneIsDead = 1;
+        droneWait = DRONE_DEATH_TIMER;
+        hasImpacted = 0;
     }else calcVelocityMag(timeStepSize);
 
-    curDroneHoverHeight -= droneDownVel*timeStepSize;
-    if(curDroneHoverHeight <= -2*droneCenterHeight){
-        droneX = DRONE_START_X;
-        droneY = DRONE_START_Y;
-        curDroneHoverHeight = droneHoverHeight;
-        droneDownVel = 0;
-        hasImpacted = 0;
-        droneWasHit = 0;
-    }else if((curDroneHoverHeight > -2*droneCenterHeight)&&(curDroneHoverHeight <= 0)&&(!hasImpacted)){
-        if(!droneWasHit){
-            if(droneTarget==0) return;
-            droneTarget->isActive = 0;
-            doDroneImpactEvent(droneTarget->x,droneTarget->y);
-            newFire(droneTarget->x,droneTarget->y);
-            hideTank(droneTarget);
-            addPoints();
-            if(tanksKilled==4){
-                int lIndex = newMissleLauncher(-60,-500);
-                missleLauncher * launcher = &(allLaunchers[lIndex]);
-                launcher->targetX = -98;
-                launcher->targetY = -130+RANDOMSYM*10;
-            }
+    int killedTank = 0;
 
-            if(tanksKilled==12){
-                int lIndex = newMissleLauncher(-90,-500);
-                missleLauncher * launcher = &(allLaunchers[lIndex]);
-                launcher->targetX = -164;
-                launcher->targetY = -105+RANDOMSYM*10;
+    if(droneIsDead){
+        if(!hasImpacted){
+            curDroneHoverHeight -= droneDownVel*timeStepSize;
+            droneDownVel += droneDownAccel*timeStepSize;
+        }
+        if((!hasImpacted)&&(curDroneHoverHeight < 0)){
+            if((droneTarget!=0)&&(!droneWasHit)){//do impact for drone hitting it's target
+                droneTarget->isActive = 0;
+                doDroneImpactEvent(droneTarget->x,droneTarget->y);
+                newFire(droneTarget->x,droneTarget->y);
+                hideTank(droneTarget);
+                addPoints();
+                killedTank = 1;
+                newTarget();
+                std::ostringstream oss;
+                oss <<std::setprecision(3)<< "TANK DESTROYED      +1 life";
+                std::string newString = oss.str();
+                std::ostringstream ossSub;
+                ossSub <<std::setprecision(3)<< "Lives Remaining : "<<lives<< "       Points : "<<points;
+                std::string newSubtitleString = ossSub.str();
+                newMessage(newString,newSubtitleString);
+            }else{
+                doDroneImpactEvent(droneX,droneY);
+                newFire(droneX,droneY);
+                logDroneDeath();
+                if(lives < 0){
+                    lives = 0;
+                    endGame();
+                }else{
+                    std::ostringstream oss;
+                    oss <<std::setprecision(3)<< "DRONE DOWNED      -1 life";
+                    std::string newString = oss.str();
+                    std::ostringstream ossSub;
+                    ossSub <<std::setprecision(3)<< "Lives Remaining : "<<lives;
+                    std::string newSubtitleString = ossSub.str();
+                    newMessage(newString,newSubtitleString);
+                }
             }
+            hasImpacted = 1;
 
-            if(tanksKilled==20){
-                int lIndex = newMissleLauncher(90,-500);
-                missleLauncher * launcher = &(allLaunchers[lIndex]);
-                launcher->targetX = 166;
-                launcher->targetY = -130+RANDOMSYM*10;
-            }
+            droneX = 0;
+            droneY = 0;
+            droneDownVel = 0;
+            curDroneHoverHeight = -droneCenterHeight-groundY;
         }
-        else{
-            doDroneImpactEvent(droneX,droneY);
-            newFire(droneX,droneY);
-            logDroneDeath();
+    }
+
+    if(curDroneHoverHeight <= -groundY){
+        if(droneWait < 0){
+            droneIsDead = 0;
+            droneX = DRONE_START_X;
+            droneY = DRONE_START_Y;
+            curDroneHoverHeight = droneHoverHeight;
+            droneDownVel = 0;
+            hasImpacted = 0;
+            droneWasHit = 0;
+            droneWait = DRONE_DEATH_TIMER;
+        }else{
+            droneWait --;
         }
-        hasImpacted = 1;
-        newTarget();
+    } 
+    
+    if(killedTank){
+        
+        if(tanksKilled==4){
+            
+            int lIndex = newMissleLauncher(-60,-500);
+            missleLauncher * launcher = &(allLaunchers[lIndex]);
+            positionReturn posRet = getValidMoveToLocation();
+            double newX = posRet.x;
+            double newY = posRet.y;
+            launcher->targetX = newX;
+            launcher->targetY = newY;
+        }
+
+        if(tanksKilled==12){
+            int lIndex = newMissleLauncher(-90,-500);
+            missleLauncher * launcher = &(allLaunchers[lIndex]);
+            positionReturn posRet = getValidMoveToLocation();
+            double newX = posRet.x;
+            double newY = posRet.y;
+            launcher->targetX = newX;
+            launcher->targetY = newY;
+        }
+
+        if(tanksKilled==20){
+            int lIndex = newMissleLauncher(90,-500);
+            missleLauncher * launcher = &(allLaunchers[lIndex]);
+            positionReturn posRet = getValidMoveToLocation();
+            double newX = posRet.x;
+            double newY = posRet.y;
+            launcher->targetX = newX;
+            launcher->targetY = newY;
+        }
     }
 
     
@@ -747,8 +930,9 @@ double findOptimalTargetHitTime();
 
 double pathMarkerMainSize = 15;
 double pathMarkerSecondarySize = 10;
+double predictionMarkerSize = 10;
 
-int pathMarkersActive = 1;
+int pathMarkersActive = 0;
 int predictionMarkersActive = 1;
 
 #define NORMX(x) ((2*((double)x))/(_meshXLength*cellSize))
@@ -762,10 +946,10 @@ void hidePathMarkers(){
         struct object3D * pathMain = &(pathMarkerMain[i]);
         moveObjectToNewPositon(pathMain,0,-groundY,0);
 
-        struct object3D * pathSecA = &(pathMarkerSecondary[i]);
+        struct object3D * pathSecA = &(pathMarkerSecondary[2*i]);
         moveObjectToNewPositon(pathSecA,0,-groundY,0);
 
-        struct object3D * pathSecB = &(pathMarkerSecondary[i+1]);
+        struct object3D * pathSecB = &(pathMarkerSecondary[2*i+1]);
         moveObjectToNewPositon(pathSecB,0,-groundY,0);
     }
     pathMarkersActive = 0;
@@ -815,15 +999,15 @@ void stepPathMarkers(){
         if(pathMarkersActive){
             if(i!=NUM_POINT_INPUTS/2-2){
                 struct object3D * pathMain = &(pathMarkerMain[i]);
-                moveObjectToNewPositon(pathMain,pathX,groundY+droneHoverHeight,pathZ);
+                moveObjectToNewPositon(pathMain,pathX,groundY+curDroneHoverHeight,pathZ);
             }
 
             if(i!=0){
                 struct object3D * pathSecA = &(pathMarkerSecondary[2*i]);
-                moveObjectToNewPositon(pathSecA,(2*pathX+lastX)/3,groundY+droneHoverHeight,(2*pathZ+lastZ)/3);
+                moveObjectToNewPositon(pathSecA,(2*pathX+lastX)/3,groundY+curDroneHoverHeight,(2*pathZ+lastZ)/3);
 
                 struct object3D * pathSecB = &(pathMarkerSecondary[2*i+1]);
-                moveObjectToNewPositon(pathSecB,(pathX+2*lastX)/3,groundY+droneHoverHeight,(pathZ+2*lastZ)/3);
+                moveObjectToNewPositon(pathSecB,(pathX+2*lastX)/3,groundY+curDroneHoverHeight,(pathZ+2*lastZ)/3);
             }
         }
 
@@ -844,7 +1028,7 @@ void stepPathMarkers(){
         struct object3D * pathMain = &(predictionMarkerMain[i]);
 
         if(predictionMarkersActive){
-            moveObjectToNewPositon(pathMain,recLastX+pathX,groundY+droneHoverHeight,recLastZ+pathZ);
+            moveObjectToNewPositon(pathMain,recLastX+pathX,groundY+curDroneHoverHeight,recLastZ+pathZ);
         }
         //moveObjectToNewPositon(pathMain,0,groundY+droneHoverHeight,0);
         recLastX = recLastX+pathX;
@@ -888,7 +1072,7 @@ void initTargetMarker(){
         struct object3D * predMain = &(predictionMarkerMain[i]);
         constructCubeObject(
             predMain,
-            pathMarkerMainSize,pathMarkerMainSize,pathMarkerMainSize,
+            predictionMarkerSize,predictionMarkerSize,predictionMarkerSize,
             0,0,0,
             colorPrediction
         );
@@ -1169,6 +1353,8 @@ double explosionSideVelMedian = 17;
 double explosionSideVelVariation = 8;
 
 
+
+
 double explosionUpVelMedian = 20;
 double explosionUpVelVariation = 5;
 
@@ -1357,6 +1543,77 @@ double turretBackDis = 1*tScalar;
 #define TANK_BODY_RECOIL_AMT (2)
 #define TANK_BODY_TURN_RECOIL_AMT (0.005)
 
+positionReturn getValidMoveToLocation(){
+    double x;
+    double y;
+    int isVerified = 0;
+    double minRadSq = 4*baseDims[0]*baseDims[0];
+    int maxIts = 20;
+    while((!isVerified)&&(maxIts>0)){
+        isVerified = 1;
+        x = RANDOMSYM*0.4*cellSize*_meshXLength;
+        y = RANDOMSYM*0.4*cellSize*_meshYLength;
+
+        if(x*x+y*y < minRadSq){
+            isVerified = 0;
+            continue;
+        }
+
+        for(int i = 0; i < MAX_TANKS;i++){
+            tank * thisTank = &(allTanks[i]);
+            double disA = thisTank->x - x;
+            double disB = thisTank->y - y;
+            double disSq = disA*disA + disB*disB;
+            if(disSq < minRadSq){
+                isVerified = 0;
+                break;
+            }
+            disA = thisTank->targetX - x;
+            disB = thisTank->targetY - y;
+            disSq = disA*disA + disB*disB;
+            if(disSq < minRadSq){
+                isVerified = 0;
+                break;
+            }
+        }
+        if(!isVerified)continue;
+        for(int i = 0; i < MAX_LAUNCHERS;i++){
+            missleLauncher * thisLauncher = &(allLaunchers[i]);
+            double disA = thisLauncher->x - x;
+            double disB = thisLauncher->y - y;
+            double disSq = disA*disA + disB*disB;
+            if(disSq < minRadSq){
+                isVerified = 0;
+                break;
+            }
+            disA = thisLauncher->targetX - x;
+            disB = thisLauncher->targetY - y;
+            disSq = disA*disA + disB*disB;
+            if(disSq < minRadSq){
+                isVerified = 0;
+                break;
+            }
+        }
+        if(!isVerified)continue;
+        for(int i = 0; i < MAX_DEBRIS;i++){
+            if(debrisTimer[i]<0)continue;
+            object3D * thisDebris = &(debrisObj[i]);
+            double disA = thisDebris->centerPoint.x - x;
+            double disB = thisDebris->centerPoint.y - y;
+            double disSq = disA*disA + disB*disB;
+            if(disSq < minRadSq){
+                isVerified = 0;
+                break;
+            }
+        }
+        maxIts--;
+    }
+    positionReturn ret;
+    ret.x = x;
+    ret.y = y;
+    return ret;
+}
+
 void updateTank(tank * thisTank){
     struct object3D * centerCellA = &(thisTank->center);
     struct object3D * centerCellB = &(thisTank->centerB);
@@ -1466,15 +1723,28 @@ void updateTank(tank * thisTank){
     //rotate to targets
     if((thisTank->targetFacingAngle > (thisTank->facingAngle + TANK_TURN_SPEED))){
         thisTank->facingAngle += TANK_TURN_SPEED;
-    }else if((thisTank->targetFacingAngle < thisTank->facingAngle - TANK_TURN_SPEED)) thisTank->facingAngle -= TANK_TURN_SPEED;
+    }else if((thisTank->targetFacingAngle < thisTank->facingAngle - TANK_TURN_SPEED)){
+        thisTank->facingAngle -= TANK_TURN_SPEED;
+    }else{
+        //thisTank->facingAngle = thisTank->targetFacingAngle;
+    }
 
     if((thisTank->targetTurretAngle > thisTank->turretFacingAnglePhi + TANK_TURN_SPEED)){ 
         thisTank->turretFacingAnglePhi += TANK_TURN_SPEED;
     }else if((thisTank->targetTurretAngle < thisTank->turretFacingAnglePhi - TANK_TURN_SPEED)) thisTank->turretFacingAnglePhi -= TANK_TURN_SPEED;
 
     if( (abs(thisTank->targetX - thisTank->x) > TANK_SPEED) || (abs(thisTank->targetY - thisTank->y) > TANK_SPEED)){
-        thisTank->x -= TANK_SPEED*cos(thisTank->facingAngle);
-        thisTank->y -= TANK_SPEED*sin(thisTank->facingAngle);
+        double vecAx = (x-thisTank->targetX);
+        double vecAy = (y-thisTank->targetY);
+        double vecBx = cos(thisTank->facingAngle);
+        double vecBy = sin(thisTank->facingAngle);
+        if(vecAx*vecBx+vecAy*vecBy > 0){
+            thisTank->x -= TANK_SPEED*cos(thisTank->facingAngle);
+            thisTank->y -= TANK_SPEED*sin(thisTank->facingAngle);
+        }else{
+            thisTank->x += TANK_SPEED*cos(thisTank->facingAngle);
+            thisTank->y += TANK_SPEED*sin(thisTank->facingAngle);
+        }
         double angle = atan2((y-thisTank->targetY),(x-thisTank->targetX));
         thisTank->targetFacingAngle = angle;
     }
@@ -1506,8 +1776,9 @@ void updateTank(tank * thisTank){
         thisTank->targetTurretAngle = RANDOM*PI;
     }
     else if(RANDOM < CHANCE_TANK_MOVE){
-        double newX = _meshXLength*cellSize*(0.4*RANDOMSYM);
-        double newY = _meshYLength*cellSize*(0.4*RANDOMSYM);
+        positionReturn posRet = getValidMoveToLocation();
+        double newX = posRet.x;
+        double newY = posRet.y;
         double angle = atan2((y-newY),(x-newX));
         thisTank->targetTurretAngle = angle + 0.1*PI*RANDOMSYM + PI;
         thisTank->targetFacingAngle = angle;
@@ -1748,8 +2019,11 @@ void stepTanks(){
         if((activeNum==0)||((activeNum < targetTankNum)&&(RANDOM < newTankChance))||((activeNum < MAX_TANKS-1)&&(RANDOM < extraNewTankChance))){
             int tIndex = newTank(cellSize*_meshXLength*RANDOMSYM*0.5,-500);
             tank * thisTank = &(allTanks[tIndex]);
-            thisTank->targetX = cellSize*_meshXLength*RANDOMSYM*0.5;
-            thisTank->targetY = 50*(1+RANDOMSYM);
+            positionReturn posRet = getValidMoveToLocation();
+            double newX = posRet.x;
+            double newY = posRet.y;
+            thisTank->targetX = newX;
+            thisTank->targetY = newY;
         }
     }
 }
@@ -1941,10 +2215,11 @@ void doDroneImpactEvent( double xLoc, double yLoc){
     newSmokeBillow(droneTarget->x,droneTarget->y);*/
 }
 
+double misslePower = 2000000;
 double droneMissleHitRadius = 35;
 double droneMissleHitRadiusSq = droneMissleHitRadius*droneMissleHitRadius;
 int wasDroneWasHit(double x, double y, double z){
-    if( y < droneHoverHeight+groundY)return 0;
+    if( y < curDroneHoverHeight+groundY)return 0;
     double disA = droneX - x;
     double disB = droneY - z;
     double disSq = (disA*disA+disB*disB);
@@ -1971,7 +2246,7 @@ void newTarget(){
 
 
 
-void newMissle(double x, double y, double z, double targX, double targZ);
+void newMissle(double x, double y, double z, double targX, double targY, double targZ);
 
 
 
@@ -2149,7 +2424,7 @@ void updateLauncher(missleLauncher * thisLauncher){
     }if(thisLauncher->missleTimer == STEPS_NEEDED_FOR_LAUNCHER_TURN){
         thisLauncher->targetTurretAngle = thisLauncher->targetFacingAngle;
         thisLauncher->targetTurretAngleYaw = PI/2;
-    }else if(thisLauncher->missleTimer == STEPS_BETWEEN_LAUNCHER_FIRE){
+    }else if((thisLauncher->missleTimer > STEPS_BETWEEN_LAUNCHER_FIRE)&&(!droneIsDead)){
         int optIndex = findOptimalTargetIndex(x,y);
         double targX = predictedXs[optIndex];
         double targY = predictedZs[optIndex];
@@ -2157,7 +2432,9 @@ void updateLauncher(missleLauncher * thisLauncher){
         double a1 = aL*lTurretDims[0]/2+bL*lTurretDims[1]/2;
         double b1 = bL*lTurretDims[0]/2-aL*lTurretDims[1]/2;
         double c1 = cos(lAngle)*lTurretDims[0]/2;
-        newMissle(turretX-a1,turretHeight+c1,turretY-b1,targX,targY);
+        double targH = curDroneHoverHeight;
+        if(droneIsDead) targH = droneHoverHeight;
+        newMissle(turretX-a1,turretHeight+c1,turretY-b1,targX,targH,targY);
         newExplosion(turretX-a1,turretHeight+c1,turretY-b1);
     }
 
@@ -2381,8 +2658,46 @@ int newMissleLauncher(double x, double y){
     return -1;
 }
 
+void hideMissleLauncher(missleLauncher* thisLauncher){
 
-#define MISSLE_MAX_TIME (300)
+    struct object3D * centerCellA = &(thisLauncher->center);
+    struct object3D * centerCellB = &(thisLauncher->centerB);
+    struct object3D * centerCellC = &(thisLauncher->centerC);
+    struct object3D * centerCellD = &(thisLauncher->centerD);
+    struct object3D * centerCellE = &(thisLauncher->centerE);
+    struct object3D * centerCellF = &(thisLauncher->centerF);
+    struct object3D * turret = &(thisLauncher->turret);
+    struct object3D * pivot = &(thisLauncher->pivot);
+    struct object3D * trackL = &(thisLauncher->trackL);
+    struct object3D * trackL1 = &(thisLauncher->trackL1);
+    struct object3D * trackL2 = &(thisLauncher->trackL2);
+    struct object3D * trackL3 = &(thisLauncher->trackL3);
+    struct object3D * trackR = &(thisLauncher->trackR);
+    struct object3D * trackR1 = &(thisLauncher->trackR1);
+    struct object3D * trackR2 = &(thisLauncher->trackR2);
+    struct object3D * trackR3 = &(thisLauncher->trackR3);
+    //translate to negative y to hide particles
+    moveObjectToNewPositon(centerCellA,0,-groundY,0);
+    moveObjectToNewPositon(centerCellB,0,-groundY,0);
+    moveObjectToNewPositon(centerCellC,0,-groundY,0);
+    moveObjectToNewPositon(centerCellD,0,-groundY,0);
+    moveObjectToNewPositon(centerCellE,0,-groundY,0);
+    moveObjectToNewPositon(centerCellF,0,-groundY,0);
+    moveObjectToNewPositon(turret,0,-groundY,0);
+    moveObjectToNewPositon(pivot,0,-groundY,0);
+    moveObjectToNewPositon(trackL,0,-groundY,0);
+    moveObjectToNewPositon(trackL1,0,-groundY,0);
+    moveObjectToNewPositon(trackL2,0,-groundY,0);
+    moveObjectToNewPositon(trackL3,0,-groundY,0);
+    moveObjectToNewPositon(trackR,0,-groundY,0);
+    moveObjectToNewPositon(trackR1,0,-groundY,0);
+    moveObjectToNewPositon(trackR2,0,-groundY,0);
+    moveObjectToNewPositon(trackR3,0,-groundY,0);
+    thisLauncher->isActive = 0;
+}
+
+
+#define MISSLE_MAX_TIME (500)
 
 typedef struct missle{
 
@@ -2414,7 +2729,7 @@ missle missles [MAX_MISSLES];
 double missleBodySize = 10;
 double missleLightSize = 6;
 
-double missleAccel = 25;
+double missleAccel = 15;
 
 
 double _optimalityConstant(double x, double y, double height){
@@ -2460,6 +2775,9 @@ int findOptimalTargetIndex(double myX, double myY){
     }
     return minIndex;
 }
+
+
+
 
 void clearMissle(missle * thisMissle){
     thisMissle->isActive = 0;
@@ -2583,11 +2901,22 @@ void updateMissle( missle * thisMissle,double timeStep){
 
     thisMissle->maxTimer -= 1;
 
-    if((targDis < droneMissleHitRadius/2)||(thisMissle->maxTimer==0)||wasDroneWasHit(x,y,z)){
+    if((thisMissle->maxTimer==0)||wasDroneWasHit(x,y,z)||droneIsDead){
 
-        if(wasDroneWasHit(x,y,z)){
+        double effectivePower = 50;
+        double disA = droneX-x;
+        double disB = droneY-z;
+        double radSq = disA*disA+disB*disB;
+        double rad = sqrt(radSq);
+        disA /= rad;
+        disB /= rad;
+
+        if((!droneIsDead)&&wasDroneWasHit(x,y,z)){
             droneWasHit = 1;
+        }else{
+            effectivePower = misslePower/radSq;
         }
+        if(effectivePower > 50) effectivePower = 50;
 
         newExplosion(x,y,z);
         newExplosion(x+explosionParticleMedianSize,y,z);
@@ -2595,8 +2924,12 @@ void updateMissle( missle * thisMissle,double timeStep){
         newExplosion(x,y,z+explosionParticleMedianSize);
         newExplosion(x,y,z-explosionParticleMedianSize);
 
+        
+        droneXVelocity += disA*effectivePower;
+        droneYVelocity += disB*effectivePower;
+
         clearMissle(thisMissle);
-    }else{
+    }else if(!droneIsDead){
         double dy = (groundY + curDroneHoverHeight) - thisMissle->y;
         int optIndex = findOptimalTargetIndexVHeight(x,z,dy);
         thisMissle->targetX = predictedXs[optIndex];
@@ -2607,7 +2940,7 @@ void updateMissle( missle * thisMissle,double timeStep){
 
 }
 
-void newMissle(double x, double y, double z, double targX, double targZ){
+void newMissle(double x, double y, double z, double targX, double targY, double targZ){
     for(int i = 0; i < MAX_MISSLES; i++){
         if(!missles[i].isActive){
 
@@ -2616,6 +2949,7 @@ void newMissle(double x, double y, double z, double targX, double targZ){
             missles[i].z = z;
 
             missles[i].targetX = targX;
+            missles[i].targetY = groundY+targY;
             missles[i].targetZ = targZ;
 
 
@@ -2643,6 +2977,35 @@ void * trainFunc(void * arg);
 #include <semaphore.h>
 sem_t trainingFlagSem;
 
+void initTankPlacement(){
+    newTank(100,100);
+    newTank(-100,50);
+    newTank(-10,-150);
+    newTank(-150,-150);
+
+    newMissleLauncher(100,-120);
+    newTarget();
+}
+
+void reconstructGround(){
+    int linearIndex = 0;
+    for(int i = 0; i < _meshXLength; i++){
+        for(int k = 0; k < _meshYLength; k++){
+            double prob = RANDOM;
+            uint32_t color  = getColorForProbability(prob);
+            struct object3D * cellObj = (cells[linearIndex]);
+
+            reconstructCubeObject(cellObj,cellSize,cellSize,cellSize,color);
+
+            cells[linearIndex] = cellObj;
+            linearIndex+=1;
+        
+        }
+    }
+}
+
+
+
 void startGame(struct scene3D * scene, struct screen3D * screen){
     currentScene = scene;
     myWindow = screen;
@@ -2655,7 +3018,6 @@ void startGame(struct scene3D * scene, struct screen3D * screen){
     double scalar = 80;
     relativelyMoveCameraPositionAndAngle(currentScene,scalar*v[0],scalar*v[1],scalar*v[2],0,0,0);
 
-    printf("Hello User!!\n");
     initEnvironment(1,1,
             40,40,
             0.01,1);
@@ -2675,14 +3037,6 @@ void startGame(struct scene3D * scene, struct screen3D * screen){
 
 
     //construct ground first
-
-    int groundY = -90;
-    int numTrees = 1;
-
-
-    uint32_t zeroProbColor = getColorCode(255,zeroProbColorCode[0],zeroProbColorCode[1],zeroProbColorCode[2]);
-    uint32_t hundredProbColor = getColorCode(255,hundredProbColorCode[0],hundredProbColorCode[1],hundredProbColorCode[2]);
-
     int linearIndex = 0;
     for(int i = 0; i < _meshXLength; i++){
         for(int k = 0; k < _meshYLength; k++){
@@ -2725,12 +3079,7 @@ void startGame(struct scene3D * scene, struct screen3D * screen){
 
     initTargetMarker();
 
-    newTank(100,100);
-    newTank(-100,50);
-    newTank(-10,-150);
-    newTank(-150,-150);
-    newMissleLauncher(100,-120);
-    newTarget();
+    initTankPlacement();
 
     //newFire(150,0);
     //newFire(-150,-150);
@@ -2753,12 +3102,11 @@ int newTrainingFlag = 0;
 int waitCounter = 0;
 int stop = 0;
 
+#pragma clang optimize off
 void * trainFunc(void * arg){
     while(!stop){
-        while(!newTrainingFlag){
-            waitCounter++;
-            if(waitCounter > 1000)waitCounter=0;
-        }
+        if(gamePaused)continue;
+
         sem_wait(&trainingFlagSem);
         newTrainingFlag = 0;
         sem_post(&trainingFlagSem);
@@ -2768,22 +3116,23 @@ void * trainFunc(void * arg){
                 int n = 4;
                 for(int j = 0; j < n; j++){
                     trainFor(NUM_EXAMPLES,(NUM_EXAMPLES/n)*j);
-
                     fillPredictions();
                 }
-
-                //trainFor(NUM_EXAMPLES);
-
-                if(intTimeStep > 870){
-                    //printf("Printing network\n");
-                    //printNetwork();
+                if((gameOver)||(gamePaused)){
+                    break;
                 }
             }
+            
         }
     }
 }
+#pragma clang optimize on
 
 void startTimeStep(){
+    if(!gameHasStarted){
+
+    }
+    if(gamePaused)return;
 
     //flag trianing to start
     sem_wait(&trainingFlagSem);
@@ -2799,8 +3148,7 @@ double windAdj = 0;
 double adjDir = 0.01;
 
 void middleTimeStep(){
-
-
+    if(gamePaused)return;
 
     /*rotateObjectToNewTheta(sunObject,sunTheta);
     sunTheta += 3.5;
@@ -2844,15 +3192,87 @@ void middleTimeStep(){
 }
 
 void endTimeStep(){
+    if(gamePaused)return;
     intTimeStep ++;
     curTimeStep += animationDeltaTimeStep;
     if(curTimeStep > maxTimeSteps){
         curTimeStep = 0;
     }
+    if(intTimeStep==750){
+        newMessage("","WARNING: Hostile AI Active\n",300);
+    }
 
     if(intTimeStep%20==0){
         //newExplosion(droneX,200,droneY);
     }
+}
+
+
+
+void restartGame(){
+    resetPoints();
+    for(int i = 0; i < MAX_TANKS; i++){
+        tank * thisTank = &(allTanks[i]);
+        hideTank(thisTank);
+        thisTank->isActive = 0;
+    }
+
+    for(int i = 0; i < MAX_MISSLES; i++){
+        missle * thisMissle = &(missles[i]);
+        clearMissle(thisMissle);
+        thisMissle->isActive = 0;
+    }
+
+    for(int i = 0; i < MAX_LAUNCHERS; i++){
+        missleLauncher * launcher = &(allLaunchers[i]);
+        hideMissleLauncher(launcher);
+        launcher->isActive = 0;
+    }
+
+    for(int i = 0; i < MAX_SMOKE_BILLOWS; i++){
+        isActiveSmokeCloud[i] = 0;
+        for(int j = 0; j < MAX_CUBES_PER_SMOKE; j++){ 
+            moveObjectToNewPositon(&(smokeCubes[i*MAX_CUBES_PER_SMOKE+j]),0,-groundY,0);
+        }
+    }
+
+    for(int i = 0; i < MAX_DEBRIS; i++){
+        debrisTimer[i] = 0;
+        double adj = 4*debrisMedianSize;
+        moveObjectToNewPositon(&(debrisObj[i]),0,groundY-adj,0);
+    }
+
+    for(int i = 0; i < MAX_EXPLOSION_PARTICLES; i++){
+        if(explosionParticleActive[i]){
+            explosionParticleActive[i] = 0;
+            moveObjectToNewPositon(&(explosionParticles[i]),0,-groundY,0);
+        }
+    }
+
+    for(int i = 0; i < MAX_FIRES; i++){
+        allFires[i].isActive = 0;
+        allFires[i].timer = 0;
+    }
+
+    initTankPlacement();
+
+    droneIsDead = 0;
+    droneWasHit = 0;
+    droneX = DRONE_START_X;
+    droneY = DRONE_START_Y;
+    droneHeightVelocity = 0;
+    curDroneHoverHeight = droneHoverHeight;
+    droneXVelocity = 0;
+    droneYVelocity = 0;
+
+    for(int i = 0 ; i < NUM_PREDICTIONS; i++){
+        nextOutputs->values[2*i] = 0;
+        nextOutputs->values[2*i+1] = 0;
+    }
+
+    reconstructGround();
+    restartNetwork();
+
 }
 
 #endif

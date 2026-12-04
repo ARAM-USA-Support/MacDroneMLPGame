@@ -1,0 +1,5 @@
+How to compile:
+
+clang++ main2.mm object3D.cpp screen3D.cpp simplifiedSurfaceSort.cpp game.cpp pathIntegral.c environment.c animation.c meshStorage.c -O3 -arch x86_64 -framework Cocoa -framework Metal -framework QuartzCore
+
+

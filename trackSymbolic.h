@@ -3,6 +3,7 @@
 #define TRACK_SYM_H
 void startNetwork();
 void deleteNetwork();
+void restartNetwork();
 struct doubleVector;
 extern struct doubleVector * nextOutputs;
 extern double lastError;
@@ -10,6 +11,7 @@ extern double points;
 extern int tanksKilled;
 extern int lives;
 void addPoints();
+void resetPoints();
 void logDroneDeath();
 //assumes double vector is correct size
 void addExample(doubleVector * exampleIn, double xOut, double yOut);

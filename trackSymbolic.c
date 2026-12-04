@@ -32,9 +32,17 @@ void addPoints(){
     tanksKilled ++;
     points += lastPoints;
     lastPoints *= 1.25;
+    lives += 1;
 }
 void logDroneDeath(){
     lives -= 1;
+}
+void resetPoints(){
+    lastPoints = 1;
+    tanksKilled = 0;
+    lives = 3;
+    points = 0;
+    lastError = 1000;
 }
 
 //for generating synthetic data
@@ -114,32 +122,9 @@ double Xavier(int in, int out){
 
 #define BIAS_START (0.0000005)
 
-void startNetwork(){
-    initializeStaticDifferientiableFunctions();
-    mainTree = newSymbolicTree(numInputs,numOutputs);
-    symbolicNodeCurrentChar = SYMBNODEMINCHAR;
-    symbolicNodeCurrentID = 0;
-    int layerSizes [3] = {12,14,2};
-    generateInputsAndOutputs(mainTree); 
-    //printTreeConnections(mainTree);
-    generateFullyConnectedLayer(mainTree,0,layerSizes[0]);
-    generateFullyConnectedLayer(mainTree,0,layerSizes[1]);
-    //printTreeConnections(mainTree);
-    //generateFullyConnectedLayer(mainTree,0,layerSizes[2]);
-    
-    //printTreeConnections(mainTree);
-    if(weightsVec==0)weightsVec = newDoubleVector();
-    for(int i = 0; i < 900; i++){
-        addElementDBL(weightsVec,0.15*(-1 + 2*RANDOMDBL));
-    }
-    //start ledger
-    startLedger(mainTree);
+void resetWeightsAndBiases(int layerSizes [3]){
+    if(weightsVec==0) weightsVec = newDoubleVector();
 
-    for(int i = 0; i < 900; i++){
-        addElementDBL(weightsVec,0.15*(-1 + 2*RANDOMDBL));
-    }
-    setLayerOutWeightsLs(mainTree,weightsVec,4);
-    clearDoubleVector(weightsVec);
     for(int i = 0; i < 900; i++){
         addElementDBL(weightsVec,Xavier(layerSizes[2],2)*(-1 + 2*RANDOMDBL));
     }
@@ -190,9 +175,30 @@ void startNetwork(){
     }
     setLayerBiasLs(mainTree, weightsVec, 5);
     clearDoubleVector(weightsVec);
+}
+
+int layerSizes [3] = {12,14,2};
+void restartNetwork(){
+    resetWeightsAndBiases(layerSizes);
+}
+
+void startNetwork(){
+    initializeStaticDifferientiableFunctions();
+    mainTree = newSymbolicTree(numInputs,numOutputs);
+    symbolicNodeCurrentChar = SYMBNODEMINCHAR;
+    symbolicNodeCurrentID = 0;
+    generateInputsAndOutputs(mainTree); 
+    //printTreeConnections(mainTree);
+    generateFullyConnectedLayer(mainTree,0,layerSizes[0]);
+    generateFullyConnectedLayer(mainTree,0,layerSizes[1]);
+    //printTreeConnections(mainTree);
+    //generateFullyConnectedLayer(mainTree,0,layerSizes[2]);
+    
+    //printTreeConnections(mainTree);
+    //start ledger
+    startLedger(mainTree);
+    resetWeightsAndBiases(layerSizes);
     initExamplesVect();
-    deleteDoubleVector(weightsVec);
-    weightsVec=0;
 }
 
 void fillPredictions(){

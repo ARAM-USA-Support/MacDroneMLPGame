@@ -206,11 +206,20 @@ std::string readFile(const char* filename) {
     extern double lastError;
     extern double points;
     extern int tanksKilled;
+    extern int screenState;
+    extern int screenMessageTimer;
+    extern std::string screenMessage;
+    extern std::string screenSubtitleMessage;
     extern int lives;
     extern void changeButtonStates(int stateIndex, int stateAdj);
+    extern void spaceBarPressed();
     extern void adjustAccelRate(int isUp);
     extern void togglePathMarkers();
     extern void togglePredictionMarkers();
+
+
+    int windowX = 100;
+    int windowY = 100;
 
 
 class GraphicsEngine{
@@ -284,29 +293,46 @@ class GraphicsEngine{
             void onKeyDown(unsigned short keyCode) {
                 if (keyCode < 256) keysDown[keyCode] = true;
                 std::cout << "Key Down: " << keyCode << std::endl;
-                if((keyCode == 126)||(keyCode == 13))changeButtonStates(0,1);//droneTargetY+=speed;
-                if((keyCode == 125)||(keyCode == 1))changeButtonStates(1,1); //droneTargetY-=speed;
-                if((keyCode == 123)||(keyCode == 0)){ 
+                if((keyCode == 13))changeButtonStates(0,1);//droneTargetY+=speed;
+                if((keyCode == 1))changeButtonStates(1,1); //droneTargetY-=speed;
+                if((keyCode == 0)){ 
                     changeButtonStates(2,1);//droneTargetAngle-=speed;
                 }
-                if((keyCode == 124)||(keyCode == 2)){ 
+                if((keyCode == 2)){ 
                     changeButtonStates(3,1);
+                    //droneTargetAngle+=speed;
+                }
+                if((keyCode == 126)){ 
+                    changeButtonStates(4,1);
+                    //droneTargetAngle+=speed;
+                }
+                if((keyCode == 125)){ 
+                    changeButtonStates(5,1);
                     //droneTargetAngle+=speed;
                 }
                 if(keyCode == 12)togglePathMarkers();
                 if(keyCode == 14)togglePredictionMarkers();
+                if(keyCode == 49)spaceBarPressed();
             }
 
             void onKeyUp(unsigned short keyCode) {
                 if (keyCode < 256) keysDown[keyCode] = false;
                 std::cout << "Key Up: " << keyCode << std::endl;
-                if((keyCode == 126)||(keyCode == 13))changeButtonStates(0,0);//droneTargetY+=speed;
-                if((keyCode == 125)||(keyCode == 1))changeButtonStates(1,0); //droneTargetY-=speed;
-                if((keyCode == 123)||(keyCode == 0)){ 
+                if((keyCode == 13))changeButtonStates(0,0);//droneTargetY+=speed;
+                if((keyCode == 1))changeButtonStates(1,0); //droneTargetY-=speed;
+                if((keyCode == 0)){ 
                     changeButtonStates(2,0);//droneTargetAngle-=speed;
                 }
-                if((keyCode == 124)||(keyCode == 2)){ 
+                if((keyCode == 2)){ 
                     changeButtonStates(3,0);
+                    //droneTargetAngle+=speed;
+                }
+                if((keyCode == 126)){ 
+                    changeButtonStates(4,0);
+                    //droneTargetAngle+=speed;
+                }
+                if((keyCode == 125)){ 
+                    changeButtonStates(5,0);
                     //droneTargetAngle+=speed;
                 }
             }
@@ -571,6 +597,9 @@ class GraphicsEngine{
                 [computeEncoder setBytes:&perspectiveMatrix length:sizeof(gpuMatrix4x4) atIndex:2];
                     //Viewport size
                 float viewportSize[2] = { (float)mainScreen.screenWidth, (float)mainScreen.screenHeight};
+                windowX = mainScreen.screenWidth;
+                windowY = mainScreen.screenHeight;
+
                 [computeEncoder setBytes:viewportSize length:2*sizeof(float) atIndex:3];
                     // Dispatch threads (1 thread per Edge)
                 MTLSize gridSize = MTLSizeMake(num3DEdgesUsed, 1, 1); // Number of threads:
@@ -922,6 +951,34 @@ void updateScoreText(std::string newText){
     [CATransaction commit];
 }
 
+CATextLayer *mainTextLayer;
+void updateMainText(std::string newText){
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    mainTextLayer.string = [NSString stringWithUTF8String:newText.c_str()];
+    [CATransaction commit];
+    CGPoint newPoint = CGPointMake(windowX/2,windowY/2);
+    mainTextLayer.position = newPoint;
+}
+CATextLayer *secondaryTextLayer;
+void updateSecondaryText(std::string newText){
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    secondaryTextLayer.string = [NSString stringWithUTF8String:newText.c_str()];
+    [CATransaction commit];
+    CGPoint newPoint = CGPointMake(windowX/2,13*windowY/32);
+    secondaryTextLayer.position = newPoint;
+}
+CATextLayer *tertiaryTextLayer;
+void updateTertiaryText(std::string newText){
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    tertiaryTextLayer.string = [NSString stringWithUTF8String:newText.c_str()];
+    [CATransaction commit];
+    CGPoint newPoint = CGPointMake(windowX/2,windowY/6);
+    tertiaryTextLayer.position = newPoint;
+}
+
 double fpsMovingAvg = 0;
 
 auto lastTime = std::chrono::steady_clock::now();
@@ -1008,12 +1065,64 @@ auto lastTime = std::chrono::steady_clock::now();
 
         //add score
         scoreLayer = [CATextLayer layer];
-        scoreLayer.frame = CGRectMake(16, 100, 400, 28);
+        scoreLayer.frame = CGRectMake(16, 25, 400, 28);
         scoreLayer.fontSize = 14;
         scoreLayer.foregroundColor = [NSColor whiteColor].CGColor;
         scoreLayer.contentsScale = window.backingScaleFactor; // Crucial for sharp Retina text
         scoreLayer.string = @"Hello Metal";
         [view.layer addSublayer:scoreLayer];
+        [window makeFirstResponder:view];
+
+        //add Main Text layer
+        mainTextLayer = [CATextLayer layer];
+        mainTextLayer.frame = CGRectMake(windowX/2, windowY/2, 1000, 80);
+        NSFont *boldFont = [NSFont fontWithName:@"Copperplate-Bold" size:45.0];
+        if (!boldFont) {
+            boldFont = [NSFont systemFontOfSize:45.0 weight:NSFontWeightBold];
+        }
+        mainTextLayer.fontSize = 45.0;
+        
+        mainTextLayer.font = (__bridge CFTypeRef)boldFont;
+        //mainTextLayer.anchorPoint = CGPointMake(0.5, 0);
+        mainTextLayer.alignmentMode = kCAAlignmentCenter;
+        mainTextLayer.foregroundColor = [NSColor whiteColor].CGColor;
+        mainTextLayer.contentsScale = window.backingScaleFactor; // Crucial for sharp Retina text
+        mainTextLayer.string = @"Hello Metal";
+        [view.layer addSublayer:mainTextLayer];
+        [window makeFirstResponder:view];
+
+        //add secondary Text layer
+        secondaryTextLayer = [CATextLayer layer];
+        secondaryTextLayer.frame = CGRectMake(windowX/2, windowY/2, 1000, 80);
+        NSFont *boldFontSmall =  [NSFont fontWithName:@"Copperplate-Bold" size:30.0];
+        if (!boldFontSmall) {
+            boldFontSmall = [NSFont systemFontOfSize:30.0 weight:NSFontWeightBold];
+        }
+        secondaryTextLayer.font = (__bridge CFTypeRef)boldFontSmall;
+        secondaryTextLayer.fontSize = 30.0;
+        //mainTextLayer.anchorPoint = CGPointMake(0.5, 0);
+        secondaryTextLayer.alignmentMode = kCAAlignmentCenter;
+        secondaryTextLayer.foregroundColor = [NSColor whiteColor].CGColor;
+        secondaryTextLayer.contentsScale = window.backingScaleFactor; // Crucial for sharp Retina text
+        secondaryTextLayer.string = @"Hello Metal";
+        [view.layer addSublayer:secondaryTextLayer];
+        [window makeFirstResponder:view];
+
+        
+        tertiaryTextLayer = [CATextLayer layer];
+        tertiaryTextLayer.frame = CGRectMake(windowX/2, windowY/2, 1000, 80);
+        NSFont *boldFontSmallTertiary = [NSFont fontWithName:@"Menlo-Bold" size:18.0];
+        if (!boldFontSmallTertiary) {
+            boldFontSmallTertiary = [NSFont systemFontOfSize:18.0 weight:NSFontWeightBold];
+        }
+        tertiaryTextLayer.font = (__bridge CFTypeRef)boldFontSmallTertiary;
+        tertiaryTextLayer.fontSize = 18.0;
+        //mainTextLayer.anchorPoint = CGPointMake(0.5, 0);
+        tertiaryTextLayer.alignmentMode = kCAAlignmentCenter;
+        tertiaryTextLayer.foregroundColor = [NSColor whiteColor].CGColor;
+        tertiaryTextLayer.contentsScale = window.backingScaleFactor; // Crucial for sharp Retina text
+        tertiaryTextLayer.string = @"Hello Metal";
+        [view.layer addSublayer:tertiaryTextLayer];
         [window makeFirstResponder:view];
         
     }
@@ -1075,17 +1184,52 @@ auto lastTime = std::chrono::steady_clock::now();
             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - lastTime);
             lastTime = end;
 
-            double fps = 1000.0/duration.count();
-            fpsMovingAvg = fpsMovingAvg*0.99+fps*0.01;
-            std::ostringstream oss;
-            oss <<std::setprecision(3)<< "FPS: " << fps << ", Average: " << fpsMovingAvg << ", Network Error: " << lastError;
-            std::string newString = oss.str();
-            updateText(newString);
+            if(screenState == 0){
+                double fps = 1000.0/duration.count();
+                fpsMovingAvg = fpsMovingAvg*0.99+fps*0.01;
+                std::ostringstream oss;
+                oss <<std::setprecision(3)<< "FPS: " << fps << ", Average: " << fpsMovingAvg << ", Network Error: " << lastError;
+                std::string newString = oss.str();
+                updateText(newString);
 
-            std::ostringstream oss2;
-            oss2 <<std::setprecision(3)<< "Points: " << points << ", Tanks Destroyed: " << tanksKilled << ", Lives Remaining: " << lives;
-            std::string newString2 = oss2.str();
-            updateScoreText(newString2);
+                std::ostringstream oss2;
+                oss2 <<std::setprecision(3)<< "Points: " << points << ", Tanks Destroyed: " << tanksKilled << ", Lives Remaining: " << lives;
+                std::string newString2 = oss2.str();
+                updateScoreText(newString2);
+
+                if(screenMessageTimer <= 0){
+                    updateMainText("");
+                    updateSecondaryText("");
+                }else{
+                    updateMainText(screenMessage);
+                    updateSecondaryText(screenSubtitleMessage);
+                    screenMessageTimer --;
+                }
+                updateTertiaryText("");
+            }else{
+                updateText("");
+                updateScoreText("");
+                if(screenState==1){
+                    updateMainText("VOXEL BATTLEFRONT:\n");
+                    updateSecondaryText("Hunter-Killer Strike\n");
+                    updateTertiaryText("press space to start\n");
+                }else if(screenState==2){
+                    std::ostringstream oss;
+                    oss <<std::setprecision(3)<< "Points: " << points << "    Tanks Destroyed: " << tanksKilled;
+                    std::string newString = oss.str();
+                    updateMainText(newString);
+                    updateSecondaryText("GAME OVER\n");
+                    updateTertiaryText("press space to restart\n");
+                }
+                else if(screenState==3){
+                    std::ostringstream oss;
+                    oss <<std::setprecision(3)<< "Points: " << points << "    Lives Remaining: " << lives;
+                    std::string newString = oss.str();
+                    updateMainText(newString);
+                    updateSecondaryText("GAME PAUSED\n");
+                    updateTertiaryText("press space to continue\n");
+                }
+            }
         }
     }
 @end;
